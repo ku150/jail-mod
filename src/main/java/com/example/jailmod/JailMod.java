@@ -299,6 +299,24 @@ public class JailMod implements ModInitializer {
 
             // 1. ÁRBOL PRINCIPAL: /jail
             dispatcher.register(Commands.literal("jail")
+                    .then(Commands.literal(("list"))
+                            .requires(JailMod::hasAdminPermission)
+                            .executes(context -> {
+                                if (jailedPlayers.isEmpty()){
+                                    context.getSource().sendSuccess(() -> Component.literal("Actualmente no hay ningún jugador encarcelado.").withStyle(ChatFormatting.YELLOW), false);
+                                    return 1;
+                                }
+                                context.getSource().sendSuccess(() -> Component.literal("--- Jugadores Encarcelados ---").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
+
+                                for (JailData data : jailedPlayers.values()){
+                                    int remainingSeconds = Math.max(0, data.remainingTicks/20);
+                                    String playerName = (data.playerName != null && !data.playerName.isEmpty())? data.playerName :  "Desconocido";
+                                    String reason = (data.reason != null && !data.reason.isEmpty()) ? data.reason :  "Sin motivo";
+                                    String message = String.format("• %s | Restante: %d s | Motivo: %s", playerName, remainingSeconds, reason);
+                                    context.getSource().sendSuccess(() -> Component.literal(message).withStyle(ChatFormatting.YELLOW), false);
+                                }
+                                return 1;
+                            }))
                     .then(Commands.literal("imprison")
                             .requires(JailMod::hasAdminPermission)
                             .then(Commands.argument("player", GameProfileArgument.gameProfile())
