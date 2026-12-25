@@ -8,6 +8,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.example.jailmod.JailMod;
 
+import net.minecraft.network.chat.LastSeenMessages;
+import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,6 +42,22 @@ public class ServerPlayNetworkHandlerMixin {
             player.getInventory().setChanged();
             player.containerMenu.broadcastChanges();
             player.inventoryMenu.broadcastChanges();
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "performUnsignedChatCommand", at = @At("HEAD"), cancellable = true)
+    private void jailmod$blockUnsignedCommands(String command, CallbackInfo ci) {
+        if (JailMod.shouldBlockCommand(player, command)) {
+            JailMod.sendCommandDeniedMessage(player);
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "performSignedChatCommand", at = @At("HEAD"), cancellable = true)
+    private void jailmod$blockSignedCommands(ServerboundChatCommandSignedPacket packet, LastSeenMessages lastSeenMessages, CallbackInfo ci) {
+        if (JailMod.shouldBlockCommand(player, packet.command())) {
+            JailMod.sendCommandDeniedMessage(player);
             ci.cancel();
         }
     }

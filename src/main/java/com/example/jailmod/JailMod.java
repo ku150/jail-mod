@@ -16,14 +16,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.annotations.SerializedName;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 
 import net.fabricmc.api.ModInitializer;
@@ -37,11 +36,18 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
+import net.fabricmc.fabric.api.util.TriState;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.commands.suggestions.SuggestLiteralString;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -52,6 +58,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffect;
@@ -78,15 +85,17 @@ public class JailMod implements ModInitializer {
     private static MinecraftServer serverInstance;
     private static DiscordNotifier discordNotifier;
 
+    private static final Identifier ADMIN_PERMISSION = Identifier.fromNamespaceAndPath("jailmod", "admin");
+    private static final Predicate<CommandSourceStack> ADMIN_PERMISSION_CHECK = PermissionPredicates.custom(JailMod::hasAdminPermission, false);
+
     // Autocompletado de todos los jugadores (online y offline) para /jail imprison
-    private static final SuggestionProvider<CommandSourceStack> ALL_PLAYERS_SUGGESTIONS = (context, builder) -> {
+    private static final SuggestionProvider<CommandSourceStack> ALL_PLAYERS_SUGGESTIONS = SuggestionProviders.serverOnly((server, context, builder) -> {
         String remaining = builder.getRemaining().toLowerCase();
         for (String name : knownPlayerNames) {
             if (name.toLowerCase().startsWith(remaining)) {
                 builder.suggest(name);
             }
         }
-        MinecraftServer server = context.getSource().getServer();
         if (server != null) {
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 String name = player.getName().getString();
@@ -96,11 +105,10 @@ public class JailMod implements ModInitializer {
             }
         }
         return builder.buildFuture();
-    };
+    });
 
     // Autocompletado de jugadores encarcelados para /unjail
-    private static final SuggestionProvider<CommandSourceStack> JAILED_PLAYERS_SUGGESTIONS = (context, builder) -> {
-        MinecraftServer server = context.getSource().getServer();
+    private static final SuggestionProvider<CommandSourceStack> JAILED_PLAYERS_SUGGESTIONS = SuggestionProviders.serverOnly((server, context, builder) -> {
         String remaining = builder.getRemaining().toLowerCase();
 
         for (Map.Entry<UUID, JailData> entry : jailedPlayers.entrySet()) {
@@ -125,13 +133,10 @@ public class JailMod implements ModInitializer {
             }
         }
         return builder.buildFuture();
-    };
+    });
 
-    private static final SuggestionProvider<CommandSourceStack> RETURN_TO_LAST_LOCATION_SUGGESTIONS = (context, builder) -> {
-        builder.suggest("true");
-        builder.suggest("false");
-        return builder.buildFuture();
-    };
+    private static final SuggestionProvider<CommandSourceStack> RETURN_TO_LAST_LOCATION_SUGGESTIONS =
+            SuggestLiteralString.suggestLiteral("true", "false");
 
     private static ConfigFormat configFormat = ConfigFormat.JSON;
 
@@ -302,7 +307,7 @@ public class JailMod implements ModInitializer {
 
                     // COMANDO: /jail list
                     .then(Commands.literal("list")
-                            .requires(JailMod::hasAdminPermission)
+                            .requires(ADMIN_PERMISSION_CHECK)
                             .executes(context -> {
                                 if (jailedPlayers.isEmpty()) {
                                     context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_list_empty", "Actualmente no hay ningun jugador encarcelado.")).withStyle(ChatFormatting.YELLOW), false);
@@ -325,15 +330,15 @@ public class JailMod implements ModInitializer {
 
                     // COMANDO: /jail imprison
                     .then(Commands.literal("imprison")
-                            .requires(JailMod::hasAdminPermission)
+                            .requires(ADMIN_PERMISSION_CHECK)
                             .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                     .suggests(ALL_PLAYERS_SUGGESTIONS)
-                                    .then(Commands.argument("time", IntegerArgumentType.integer(1))
-                                            .then(Commands.argument("reason", StringArgumentType.greedyString())
+                                    .then(Commands.argument("time", IntegerArgument.integer(1))
+                                            .then(Commands.argument("reason", StringArgument.greedyString())
                                                     .executes(context -> {
                                                         Collection<NameAndId> profiles = GameProfileArgument.getGameProfiles(context, "player");
-                                                        int timeInSeconds = IntegerArgumentType.getInteger(context, "time");
-                                                        String reason = StringArgumentType.getString(context, "reason");
+                                                        int timeInSeconds = IntegerArgument.getInteger(context, "time");
+                                                        String reason = StringArgument.getString(context, "reason");
                                                         MinecraftServer server = context.getSource().getServer();
                                                         String actorName = context.getSource().getTextName();
 
@@ -378,7 +383,7 @@ public class JailMod implements ModInitializer {
                     )
                     // COMANDO: /jail reload
                     .then(Commands.literal("reload")
-                            .requires(JailMod::hasAdminPermission)
+                            .requires(ADMIN_PERMISSION_CHECK)
                             .executes(context -> {
                                 loadConfig(); loadLanguage(); discordNotifier.reload();
                                 context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_reload_success", "¡Configuración, textos de idioma y Discord recargados con éxito!")), true);
@@ -387,7 +392,7 @@ public class JailMod implements ModInitializer {
                     )
                     // COMANDO: /jail set_jail_position
                     .then(Commands.literal("set_jail_position")
-                            .requires(JailMod::hasAdminPermission)
+                            .requires(ADMIN_PERMISSION_CHECK)
                             .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                     .executes(context -> {
                                         BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
@@ -423,11 +428,11 @@ public class JailMod implements ModInitializer {
                     )
                     // COMANDO: /jail return_to_last_location
                     .then(Commands.literal("return_to_last_location")
-                            .requires(JailMod::hasAdminPermission)
-                            .then(Commands.argument("value", StringArgumentType.word())
+                            .requires(ADMIN_PERMISSION_CHECK)
+                            .then(Commands.argument("value", StringArgument.word())
                                     .suggests(RETURN_TO_LAST_LOCATION_SUGGESTIONS)
                                     .executes(context -> {
-                                        String value = StringArgumentType.getString(context, "value");
+                                        String value = StringArgument.getString(context, "value");
                                         if (value.equalsIgnoreCase("true")) {
                                             config.return_to_last_location = true; config.use_previous_position = true;
                                             saveConfig(); context.getSource().sendSuccess(() -> Component.literal("return_to_last_location -> true"), false);
@@ -444,7 +449,7 @@ public class JailMod implements ModInitializer {
                     )
                     // COMANDO: /jail set_release_position
                     .then(Commands.literal("set_release_position")
-                            .requires(JailMod::hasAdminPermission)
+                            .requires(ADMIN_PERMISSION_CHECK)
                             .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                     .executes(context -> {
                                         BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
@@ -462,7 +467,7 @@ public class JailMod implements ModInitializer {
 
             // 2. ÁRBOL INDEPENDIENTE: /unjail
             dispatcher.register(Commands.literal("unjail")
-                    .requires(source -> hasAdminPermission(source))
+                    .requires(ADMIN_PERMISSION_CHECK)
                     .then(Commands.argument("player", GameProfileArgument.gameProfile())
                             .suggests(JAILED_PLAYERS_SUGGESTIONS)
                             .executes(context -> {
@@ -517,13 +522,24 @@ public class JailMod implements ModInitializer {
         }
     }
 
-    private static boolean hasAdminPermission(CommandSourceStack source) {
-        if (source.getEntity() instanceof ServerPlayer player) {
-            String playerName = player.getName().getString();
-            for (String opName : source.getServer().getPlayerList().getOpNames()) {
-                if (opName.equalsIgnoreCase(playerName)) { return true; }
+    private static boolean hasAdminPermission(PermissionContext context) {
+        TriState permission = context.checkPermission(ADMIN_PERMISSION);
+        if (permission != TriState.DEFAULT) {
+            return permission.get();
+        }
+
+        if (context.get(PermissionContext.ENTITY) instanceof ServerPlayer player) {
+            MinecraftServer server = context.get(PermissionContext.SERVER);
+            if (server == null) {
+                server = serverInstance;
             }
-            String rolesString = config.admin_roles;
+            if (server != null && server.getPlayerList().isOp(player.nameAndId())) {
+                return true;
+            }
+            if (context.permissionLevel().isEqualOrHigherThan(PermissionLevel.ADMINS)) {
+                return true;
+            }
+            String rolesString = config != null ? config.admin_roles : null;
             if (rolesString != null && !rolesString.isEmpty()) {
                 String[] roles = rolesString.split(",");
                 for (String role : roles) {
@@ -535,7 +551,7 @@ public class JailMod implements ModInitializer {
             }
             return false;
         }
-        return true;
+        return context.type() != PermissionContext.Type.PLAYER;
     }
 
     private void registerInteractionListeners() {
@@ -595,6 +611,36 @@ public class JailMod implements ModInitializer {
 
     public static boolean isPlayerInJail(ServerPlayer player) {
         return player != null && jailedPlayers.containsKey(player.getUUID());
+    }
+
+    public static boolean shouldBlockCommand(ServerPlayer player, String rawCommand) {
+        if (!isPlayerInJail(player)) {
+            return false;
+        }
+        MinecraftServer server = player.level().getServer();
+        if (server == null) {
+            server = serverInstance;
+        }
+        if (server != null && server.getPlayerList().isOp(player.nameAndId())) {
+            return false;
+        }
+        String normalized = rawCommand == null ? "" : rawCommand.trim();
+        if (normalized.startsWith("/")) {
+            normalized = normalized.substring(1).trim();
+        }
+        String[] parts = normalized.split("\\s+");
+        if (parts.length == 2 && parts[0].equalsIgnoreCase("jail") && parts[1].equalsIgnoreCase("info")) {
+            return false;
+        }
+        return true;
+    }
+
+    public static void sendCommandDeniedMessage(ServerPlayer player) {
+        String msg = languageStrings.getOrDefault(
+                "command_denied",
+                "¡No puedes usar comandos mientras estas en la carcel! Solo /jail info esta permitido."
+        );
+        player.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.RED), false);
     }
 
     private JailUpdateResult jailPlayer(ServerPlayer player, int timeInSeconds, String reason, String actorName, boolean notifyWebhook) {
@@ -1054,6 +1100,7 @@ public class JailMod implements ModInitializer {
             updated |= ensureLanguageKey("bucket_use_denied", "You cannot use lava or water buckets while in jail!");
             updated |= ensureLanguageKey("item_use_denied", "You cannot use items while in jail!");
             updated |= ensureLanguageKey("block_break_denied", "You cannot break blocks while in jail!");
+            updated |= ensureLanguageKey("command_denied", "You cannot use commands while in jail! Only /jail info is allowed.");
             updated |= ensureLanguageKey("jail_info_message", "You are in jail for another {time} seconds. Reason: {reason}.");
             updated |= ensureLanguageKey("not_in_jail_message", "You are not in jail!");
             updated |= ensureLanguageKey("jail_time_added_player", "Your jail time has been extended by {added} seconds. Remaining: {time} seconds. Reason: {reason}");
@@ -1086,6 +1133,7 @@ public class JailMod implements ModInitializer {
             updated |= ensureLanguageKey("bucket_use_denied", "¡No puedes usar cubos de agua o lava mientras estas en la carcel!");
             updated |= ensureLanguageKey("item_use_denied", "¡No puedes usar objetos mientras estas en la carcel!");
             updated |= ensureLanguageKey("block_break_denied", "¡No puedes romper bloques mientras estas en la carcel!");
+            updated |= ensureLanguageKey("command_denied", "¡No puedes usar comandos mientras estas en la carcel! Solo /jail info esta permitido.");
             updated |= ensureLanguageKey("jail_info_message", "Te quedan {time} segundos de carcel. Motivo: {reason}.");
             updated |= ensureLanguageKey("not_in_jail_message", "¡No estas en la carcel!");
             updated |= ensureLanguageKey("jail_time_added_player", "Tu tiempo de carcel se ha extendido {added} segundos. Restante: {time} segundos. Motivo: {reason}");
