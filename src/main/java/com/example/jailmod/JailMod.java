@@ -66,8 +66,8 @@ public class JailMod implements ModInitializer {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final File CONFIG_FILE = new File("config/jailmod/config.json");
     private static final File TOML_CONFIG_FILE = new File("config/jailmod/config.toml");
-    private static final File LANGUAGE_FILE = new File("config/jailmod/language.txt");
     private static final File JAIL_DATA_FILE = new File("config/jailmod/jail_data.json");
+
     private static Config config;
     private static Map<String, String> languageStrings = new HashMap<>();
     private static Map<UUID, JailData> jailedPlayers = new HashMap<>();
@@ -81,13 +81,11 @@ public class JailMod implements ModInitializer {
     // Autocompletado de todos los jugadores (online y offline) para /jail imprison
     private static final SuggestionProvider<CommandSourceStack> ALL_PLAYERS_SUGGESTIONS = (context, builder) -> {
         String remaining = builder.getRemaining().toLowerCase();
-
         for (String name : knownPlayerNames) {
             if (name.toLowerCase().startsWith(remaining)) {
                 builder.suggest(name);
             }
         }
-
         MinecraftServer server = context.getSource().getServer();
         if (server != null) {
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -97,11 +95,10 @@ public class JailMod implements ModInitializer {
                 }
             }
         }
-
         return builder.buildFuture();
     };
 
-    // Autocompletado de jugadores encarcelados para /unjail usando el nuevo nameToIdCache() de Mojang
+    // Autocompletado de jugadores encarcelados para /unjail
     private static final SuggestionProvider<CommandSourceStack> JAILED_PLAYERS_SUGGESTIONS = (context, builder) -> {
         MinecraftServer server = context.getSource().getServer();
         String remaining = builder.getRemaining().toLowerCase();
@@ -144,13 +141,16 @@ public class JailMod implements ModInitializer {
 
     public static class Config {
         public String _config_guide = "JailMod Configuration Guide: \n" +
-                "- admin_roles: Comma-separated list of roles or tags that grant /jail access. Use 'op' to include server operators.\n"
-                + "- use_previous_position: If true, released players will be teleported to their original spawn point (if return_to_last_location is false or unavailable).\n"
-                + "- return_to_last_location: If true, released players will be teleported back to the exact spot where they were jailed.\n"
-                + "- jail_position: The coordinates where players are held while in jail.\n"
-                + "- release_position: The fallback coordinates for releasing players if no other location (spawn/last) is used.\n"
-                + "- discord_webhook_url: Optional Discord webhook. If empty and BanHammer is installed, JailMod will reuse BanHammer's webhook.\n"
-                + "- use_banhammer_webhook: If true and discord_webhook_url is empty, JailMod may reuse BanHammer's webhook.";
+                "- language: Idioma del mod / Mod language ('es' o 'en').\n" +
+                "- admin_roles: Lista de roles separados por comas que dan acceso a /jail. Usa 'op' para incluir a los operadores.\n" +
+                "- use_previous_position: Si es true, los jugadores liberados volveran a su cama.\n" +
+                "- return_to_last_location: Si es true, los jugadores liberados volveran al punto exacto donde fueron encarcelados.\n" +
+                "- jail_position: Las coordenadas de la celda de la carcel.\n" +
+                "- release_position: Las coordenadas de liberacion por defecto si no hay otra ubicacion disponible.\n" +
+                "- discord_webhook_url: Webhook de Discord opcional.\n" +
+                "- use_banhammer_webhook: Si es true, JailMod reutilizara el webhook del mod BanHammer si lo tienes instalado.";
+
+        public String language = "es";
         public String admin_roles = "op";
         public boolean use_previous_position = true;
         public boolean return_to_last_location = true;
@@ -221,7 +221,7 @@ public class JailMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             serverInstance = server;
             loadKnownPlayers();
-            Component message = Component.literal("[Jail-Mod] Loaded").withStyle(style -> style.withColor(0x00FF00).withBold(true));
+            Component message = Component.literal("[Jail-Mod] Loaded / Cargado").withStyle(style -> style.withColor(0x00FF00).withBold(true));
             server.sendSystemMessage(message);
         });
 
@@ -299,24 +299,31 @@ public class JailMod implements ModInitializer {
 
             // 1. ÁRBOL PRINCIPAL: /jail
             dispatcher.register(Commands.literal("jail")
-                    .then(Commands.literal(("list"))
+
+                    // COMANDO: /jail list
+                    .then(Commands.literal("list")
                             .requires(JailMod::hasAdminPermission)
                             .executes(context -> {
-                                if (jailedPlayers.isEmpty()){
-                                    context.getSource().sendSuccess(() -> Component.literal("Actualmente no hay ningún jugador encarcelado.").withStyle(ChatFormatting.YELLOW), false);
+                                if (jailedPlayers.isEmpty()) {
+                                    context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_list_empty", "Actualmente no hay ningun jugador encarcelado.")).withStyle(ChatFormatting.YELLOW), false);
                                     return 1;
                                 }
-                                context.getSource().sendSuccess(() -> Component.literal("--- Jugadores Encarcelados ---").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
 
-                                for (JailData data : jailedPlayers.values()){
-                                    int remainingSeconds = Math.max(0, data.remainingTicks/20);
-                                    String playerName = (data.playerName != null && !data.playerName.isEmpty())? data.playerName :  "Desconocido";
-                                    String reason = (data.reason != null && !data.reason.isEmpty()) ? data.reason :  "Sin motivo";
-                                    String message = String.format("• %s | Restante: %d s | Motivo: %s", playerName, remainingSeconds, reason);
+                                context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_list_header", "--- Jugadores Encarcelados ---")).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
+
+                                for (JailData data : jailedPlayers.values()) {
+                                    int remainingSeconds = Math.max(0, data.remainingTicks / 20);
+                                    String playerName = (data.playerName != null && !data.playerName.isEmpty()) ? data.playerName : "Unknown";
+                                    String reason = (data.reason != null && !data.reason.isEmpty()) ? data.reason : "None";
+
+                                    String message = String.format("- %s | %s: %d s (%d m) | %s: %s", playerName, languageStrings.getOrDefault("word_remaining", "Restante"), remainingSeconds, remainingSeconds/60, languageStrings.getOrDefault("word_reason", "Motivo"), reason);
                                     context.getSource().sendSuccess(() -> Component.literal(message).withStyle(ChatFormatting.YELLOW), false);
                                 }
                                 return 1;
-                            }))
+                            })
+                    )
+
+                    // COMANDO: /jail imprison
                     .then(Commands.literal("imprison")
                             .requires(JailMod::hasAdminPermission)
                             .then(Commands.argument("player", GameProfileArgument.gameProfile())
@@ -336,16 +343,30 @@ public class JailMod implements ModInitializer {
                                                             if (player != null) {
                                                                 JailUpdateResult result = jailPlayer(player, timeInSeconds, reason, actorName, true);
                                                                 if (result.wasAlreadyJailed) {
-                                                                    context.getSource().sendSuccess(() -> Component.literal("Added " + result.addedSeconds + " seconds to " + player.getName().getString() + ". Remaining: " + result.totalSeconds + " seconds."), true);
+                                                                    String msg = languageStrings.getOrDefault("cmd_jail_added", "Añadidos {added} segundos a {player}. Restante: {total} segundos.")
+                                                                            .replace("{added}", String.valueOf(result.addedSeconds))
+                                                                            .replace("{player}", player.getName().getString())
+                                                                            .replace("{total}", String.valueOf(result.totalSeconds));
+                                                                    context.getSource().sendSuccess(() -> Component.literal(msg), true);
                                                                 } else {
-                                                                    context.getSource().sendSuccess(() -> Component.literal("Player " + player.getName().getString() + " jailed for " + timeInSeconds + " seconds."), true);
+                                                                    String msg = languageStrings.getOrDefault("cmd_jail_success", "El jugador {player} ha sido encarcelado por {time} segundos.")
+                                                                            .replace("{player}", player.getName().getString())
+                                                                            .replace("{time}", String.valueOf(timeInSeconds));
+                                                                    context.getSource().sendSuccess(() -> Component.literal(msg), true);
                                                                 }
                                                             } else {
                                                                 JailUpdateResult result = jailOfflinePlayer(profile, timeInSeconds, reason, actorName, true);
                                                                 if (result.wasAlreadyJailed) {
-                                                                    context.getSource().sendSuccess(() -> Component.literal("Added " + result.addedSeconds + " seconds to offline player " + profile.name() + ". Remaining: " + result.totalSeconds + " seconds."), true);
+                                                                    String msg = languageStrings.getOrDefault("cmd_jail_added_offline", "Añadidos {added} segundos al jugador desconectado {player}. Restante: {total} segundos.")
+                                                                            .replace("{added}", String.valueOf(result.addedSeconds))
+                                                                            .replace("{player}", profile.name())
+                                                                            .replace("{total}", String.valueOf(result.totalSeconds));
+                                                                    context.getSource().sendSuccess(() -> Component.literal(msg), true);
                                                                 } else {
-                                                                    context.getSource().sendSuccess(() -> Component.literal("Offline player " + profile.name() + " jailed for " + timeInSeconds + " seconds. They will be sent to jail upon joining."), true);
+                                                                    String msg = languageStrings.getOrDefault("cmd_jail_success_offline", "Jugador desconectado {player} encarcelado por {time} segundos. Irá a la cárcel al conectarse.")
+                                                                            .replace("{player}", profile.name())
+                                                                            .replace("{time}", String.valueOf(timeInSeconds));
+                                                                    context.getSource().sendSuccess(() -> Component.literal(msg), true);
                                                                 }
                                                             }
                                                         }
@@ -355,14 +376,16 @@ public class JailMod implements ModInitializer {
                                     )
                             )
                     )
+                    // COMANDO: /jail reload
                     .then(Commands.literal("reload")
                             .requires(JailMod::hasAdminPermission)
                             .executes(context -> {
                                 loadConfig(); loadLanguage(); discordNotifier.reload();
-                                context.getSource().sendSuccess(() -> Component.literal("Configuration, language strings, and Discord message templates successfully reloaded!"), true);
+                                context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_reload_success", "¡Configuración, textos de idioma y Discord recargados con éxito!")), true);
                                 return 1;
                             })
                     )
+                    // COMANDO: /jail set_jail_position
                     .then(Commands.literal("set_jail_position")
                             .requires(JailMod::hasAdminPermission)
                             .then(Commands.argument("pos", BlockPosArgument.blockPos())
@@ -370,11 +393,15 @@ public class JailMod implements ModInitializer {
                                         BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
                                         config.jail_position = new Config.Position(pos.getX(), pos.getY(), pos.getZ());
                                         saveConfig();
-                                        context.getSource().sendSuccess(() -> Component.literal("Jail position set to (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")"), true);
+                                        context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_set_jail", "Posición de la cárcel establecida en ({x}, {y}, {z})")
+                                                .replace("{x}", String.valueOf(pos.getX()))
+                                                .replace("{y}", String.valueOf(pos.getY()))
+                                                .replace("{z}", String.valueOf(pos.getZ()))), true);
                                         return 1;
                                     })
                             )
                     )
+                    // COMANDO: /jail info
                     .then(Commands.literal("info")
                             .executes(context -> {
                                 ServerPlayer player = context.getSource().getPlayer();
@@ -394,6 +421,7 @@ public class JailMod implements ModInitializer {
                                 }
                             })
                     )
+                    // COMANDO: /jail return_to_last_location
                     .then(Commands.literal("return_to_last_location")
                             .requires(JailMod::hasAdminPermission)
                             .then(Commands.argument("value", StringArgumentType.word())
@@ -402,10 +430,10 @@ public class JailMod implements ModInitializer {
                                         String value = StringArgumentType.getString(context, "value");
                                         if (value.equalsIgnoreCase("true")) {
                                             config.return_to_last_location = true; config.use_previous_position = true;
-                                            saveConfig(); context.getSource().sendSuccess(() -> Component.literal("return_to_last_location set to true."), false);
+                                            saveConfig(); context.getSource().sendSuccess(() -> Component.literal("return_to_last_location -> true"), false);
                                         } else if (value.equalsIgnoreCase("false")) {
                                             config.return_to_last_location = false; config.use_previous_position = false;
-                                            saveConfig(); context.getSource().sendSuccess(() -> Component.literal("return_to_last_location set to false."), false);
+                                            saveConfig(); context.getSource().sendSuccess(() -> Component.literal("return_to_last_location -> false"), false);
                                         } else {
                                             context.getSource().sendFailure(Component.literal("Invalid value! Use 'true' or 'false'."));
                                             return 0;
@@ -414,6 +442,7 @@ public class JailMod implements ModInitializer {
                                     })
                             )
                     )
+                    // COMANDO: /jail set_release_position
                     .then(Commands.literal("set_release_position")
                             .requires(JailMod::hasAdminPermission)
                             .then(Commands.argument("pos", BlockPosArgument.blockPos())
@@ -421,7 +450,10 @@ public class JailMod implements ModInitializer {
                                         BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
                                         config.release_position = new Config.Position(pos.getX(), pos.getY(), pos.getZ());
                                         saveConfig();
-                                        context.getSource().sendSuccess(() -> Component.literal("Release position set to (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")"), true);
+                                        context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_set_release", "Posición de liberación establecida en ({x}, {y}, {z})")
+                                                .replace("{x}", String.valueOf(pos.getX()))
+                                                .replace("{y}", String.valueOf(pos.getY()))
+                                                .replace("{z}", String.valueOf(pos.getZ()))), true);
                                         return 1;
                                     })
                             )
@@ -442,20 +474,20 @@ public class JailMod implements ModInitializer {
 
                                     if (player != null) {
                                         if (!isPlayerInJail(player)) {
-                                            context.getSource().sendFailure(Component.literal("Player " + player.getName().getString() + " is not jailed.").withStyle(ChatFormatting.RED));
+                                            context.getSource().sendFailure(Component.literal(languageStrings.getOrDefault("cmd_unjail_not_jailed", "El jugador {player} no está en la cárcel.").replace("{player}", player.getName().getString())).withStyle(ChatFormatting.RED));
                                             continue;
                                         }
                                         unjailPlayer(player, true, context.getSource().getTextName());
-                                        context.getSource().sendSuccess(() -> Component.literal("Player " + player.getName().getString() + " has been released from jail."), true);
+                                        context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_unjail_success", "El jugador {player} ha sido liberado.").replace("{player}", player.getName().getString())), true);
                                     } else {
                                         if (!jailedPlayers.containsKey(profile.id())) {
-                                            context.getSource().sendFailure(Component.literal("Offline player " + profile.name() + " is not jailed.").withStyle(ChatFormatting.RED));
+                                            context.getSource().sendFailure(Component.literal(languageStrings.getOrDefault("cmd_unjail_not_jailed_offline", "El jugador desconectado {player} no está en la cárcel.").replace("{player}", profile.name())).withStyle(ChatFormatting.RED));
                                             continue;
                                         }
                                         JailData removed = jailedPlayers.remove(profile.id());
                                         saveJailData();
                                         discordNotifier.sendUnjailMessage(config, profile.name(), removed.reason, context.getSource().getTextName(), true);
-                                        context.getSource().sendSuccess(() -> Component.literal("Offline player " + profile.name() + " has been released from jail."), true);
+                                        context.getSource().sendSuccess(() -> Component.literal(languageStrings.getOrDefault("cmd_unjail_success_offline", "El jugador desconectado {player} ha sido liberado.").replace("{player}", profile.name())), true);
                                     }
                                 }
                                 return 1;
@@ -909,7 +941,6 @@ public class JailMod implements ModInitializer {
                         jailedPlayers.put(data.playerUUID, data);
                     }
                 }
-                System.out.println("Jail status loaded.");
             } catch (IOException e) {
                 e.printStackTrace();
             }
@@ -922,7 +953,6 @@ public class JailMod implements ModInitializer {
         }
         try (FileWriter writer = new FileWriter(JAIL_DATA_FILE)) {
             GSON.toJson(jailedPlayers.values().toArray(new JailData[0]), writer);
-            System.out.println("Jail status saved.");
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -938,7 +968,6 @@ public class JailMod implements ModInitializer {
             config = loadTomlConfig(TOML_CONFIG_FILE);
             if (config == null) { config = new Config(); }
             saveConfig();
-            System.out.println("Configuration loaded and patched: " + TOML_CONFIG_FILE.getAbsolutePath());
             return;
         }
 
@@ -954,6 +983,7 @@ public class JailMod implements ModInitializer {
 
                 if (loadedConfig != null) {
                     if (loadedConfig._config_guide == null) loadedConfig._config_guide = defaultConfig._config_guide;
+                    if (loadedConfig.language == null) loadedConfig.language = defaultConfig.language;
                     if (loadedConfig.release_position == null) loadedConfig.release_position = defaultConfig.release_position;
                     if (loadedConfig.jail_position == null) loadedConfig.jail_position = defaultConfig.jail_position;
                     if (!jsonContent.toString().contains("return_to_last_location")) {
@@ -975,22 +1005,21 @@ public class JailMod implements ModInitializer {
 
                 config = loadedConfig;
                 saveConfig();
-                System.out.println("Configuration loaded and patched: " + CONFIG_FILE.getAbsolutePath());
             } catch (IOException e) {
                 e.printStackTrace();
             }
         } else {
             config = new Config();
             saveConfig();
-            System.out.println("Default config file created: " + CONFIG_FILE.getAbsolutePath());
         }
     }
 
     private void loadLanguage() {
-        if (!LANGUAGE_FILE.getParentFile().exists()) { LANGUAGE_FILE.getParentFile().mkdirs(); }
+        File langFile = new File("config/jailmod/lang_" + config.language.toLowerCase() + ".txt");
+        if (!langFile.getParentFile().exists()) { langFile.getParentFile().mkdirs(); }
 
-        if (LANGUAGE_FILE.exists()) {
-            try (BufferedReader reader = new BufferedReader(new FileReader(LANGUAGE_FILE))) {
+        if (langFile.exists()) {
+            try (BufferedReader reader = new BufferedReader(new FileReader(langFile))) {
                 languageStrings.clear();
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -999,40 +1028,85 @@ public class JailMod implements ModInitializer {
                         languageStrings.put(parts[0].trim(), parts[1].trim());
                     }
                 }
-                if (ensureLanguageDefaults()) { saveLanguage(); }
-                System.out.println("Language file loaded: " + LANGUAGE_FILE.getAbsolutePath());
+                if (ensureLanguageDefaults(config.language.toLowerCase())) { saveLanguage(langFile); }
             } catch (IOException e) {
                 e.printStackTrace();
             }
         } else {
-            createDefaultLanguageFile();
-            System.out.println("Default language file created: " + LANGUAGE_FILE.getAbsolutePath());
+            languageStrings.clear();
+            ensureLanguageDefaults(config.language.toLowerCase());
+            saveLanguage(langFile);
         }
     }
 
-    private void createDefaultLanguageFile() {
-        languageStrings.clear();
-        ensureLanguageDefaults();
-        saveLanguage();
-    }
-
-    private boolean ensureLanguageDefaults() {
+    private boolean ensureLanguageDefaults(String lang) {
         boolean updated = false;
-        updated |= ensureLanguageKey("jail_player", "You have been jailed for {time} seconds! Reason: {reason}");
-        updated |= ensureLanguageKey("jail_broadcast", "{player} has been jailed for {time} seconds. Reason: {reason}");
-        updated |= ensureLanguageKey("unjail_player_manual", "You have been manually released from jail!");
-        updated |= ensureLanguageKey("unjail_broadcast_manual", "{player} has been manually released from jail!");
-        updated |= ensureLanguageKey("unjail_player_auto", "You have been released after serving your sentence.");
-        updated |= ensureLanguageKey("unjail_broadcast_auto", "{player} has been released after serving their sentence.");
-        updated |= ensureLanguageKey("block_interaction_denied", "You cannot interact with blocks while in jail!");
-        updated |= ensureLanguageKey("entity_interaction_denied", "You cannot interact with entities while in jail!");
-        updated |= ensureLanguageKey("bucket_use_denied", "You cannot use lava or water buckets while in jail!");
-        updated |= ensureLanguageKey("item_use_denied", "You cannot use items while in jail!");
-        updated |= ensureLanguageKey("block_break_denied", "You cannot break blocks while in jail!");
-        updated |= ensureLanguageKey("jail_info_message", "You are in jail for another {time} seconds. Reason: {reason}.");
-        updated |= ensureLanguageKey("not_in_jail_message", "You are not in jail!");
-        updated |= ensureLanguageKey("jail_time_added_player", "Your jail time has been extended by {added} seconds. Remaining: {time} seconds. Reason: {reason}");
-        updated |= ensureLanguageKey("jail_time_added_broadcast", "{player}'s jail time has been extended by {added} seconds. Remaining: {time} seconds. Reason: {reason}");
+
+        if (lang.equals("en")) {
+            updated |= ensureLanguageKey("jail_player", "You have been jailed for {time} seconds! Reason: {reason}");
+            updated |= ensureLanguageKey("jail_broadcast", "{player} has been jailed for {time} seconds. Reason: {reason}");
+            updated |= ensureLanguageKey("unjail_player_manual", "You have been manually released from jail!");
+            updated |= ensureLanguageKey("unjail_broadcast_manual", "{player} has been manually released from jail!");
+            updated |= ensureLanguageKey("unjail_player_auto", "You have been released after serving your sentence.");
+            updated |= ensureLanguageKey("unjail_broadcast_auto", "{player} has been released after serving their sentence.");
+            updated |= ensureLanguageKey("block_interaction_denied", "You cannot interact with blocks while in jail!");
+            updated |= ensureLanguageKey("entity_interaction_denied", "You cannot interact with entities while in jail!");
+            updated |= ensureLanguageKey("bucket_use_denied", "You cannot use lava or water buckets while in jail!");
+            updated |= ensureLanguageKey("item_use_denied", "You cannot use items while in jail!");
+            updated |= ensureLanguageKey("block_break_denied", "You cannot break blocks while in jail!");
+            updated |= ensureLanguageKey("jail_info_message", "You are in jail for another {time} seconds. Reason: {reason}.");
+            updated |= ensureLanguageKey("not_in_jail_message", "You are not in jail!");
+            updated |= ensureLanguageKey("jail_time_added_player", "Your jail time has been extended by {added} seconds. Remaining: {time} seconds. Reason: {reason}");
+            updated |= ensureLanguageKey("jail_time_added_broadcast", "{player}'s jail time has been extended by {added} seconds. Remaining: {time} seconds. Reason: {reason}");
+
+            updated |= ensureLanguageKey("cmd_list_empty", "There are currently no jailed players.");
+            updated |= ensureLanguageKey("cmd_list_header", "--- Jailed Players ---");
+            updated |= ensureLanguageKey("word_remaining", "Remaining");
+            updated |= ensureLanguageKey("word_reason", "Reason");
+            updated |= ensureLanguageKey("cmd_jail_added", "Added {added} seconds to {player}. Remaining: {total} seconds.");
+            updated |= ensureLanguageKey("cmd_jail_success", "Player {player} has been jailed for {time} seconds.");
+            updated |= ensureLanguageKey("cmd_jail_added_offline", "Added {added} seconds to offline player {player}. Remaining: {total} seconds.");
+            updated |= ensureLanguageKey("cmd_jail_success_offline", "Offline player {player} jailed for {time} seconds. They will be sent to jail upon joining.");
+            updated |= ensureLanguageKey("cmd_reload_success", "Configuration, language strings, and Discord message templates successfully reloaded!");
+            updated |= ensureLanguageKey("cmd_set_jail", "Jail position set to ({x}, {y}, {z})");
+            updated |= ensureLanguageKey("cmd_set_release", "Release position set to ({x}, {y}, {z})");
+            updated |= ensureLanguageKey("cmd_unjail_not_jailed", "Player {player} is not jailed.");
+            updated |= ensureLanguageKey("cmd_unjail_success", "Player {player} has been released from jail.");
+            updated |= ensureLanguageKey("cmd_unjail_not_jailed_offline", "Offline player {player} is not jailed.");
+            updated |= ensureLanguageKey("cmd_unjail_success_offline", "Offline player {player} has been released from jail.");
+        } else {
+            updated |= ensureLanguageKey("jail_player", "¡Has sido encarcelado por {time} segundos! Motivo: {reason}");
+            updated |= ensureLanguageKey("jail_broadcast", "{player} ha sido encarcelado por {time} segundos. Motivo: {reason}");
+            updated |= ensureLanguageKey("unjail_player_manual", "¡Has sido liberado de la carcel manualmente!");
+            updated |= ensureLanguageKey("unjail_broadcast_manual", "¡{player} ha sido liberado de la carcel manualmente!");
+            updated |= ensureLanguageKey("unjail_player_auto", "Has sido liberado tras cumplir tu condena.");
+            updated |= ensureLanguageKey("unjail_broadcast_auto", "{player} ha sido liberado tras cumplir su condena.");
+            updated |= ensureLanguageKey("block_interaction_denied", "¡No puedes interactuar con bloques mientras estas en la carcel!");
+            updated |= ensureLanguageKey("entity_interaction_denied", "¡No puedes interactuar con entidades mientras estas en la carcel!");
+            updated |= ensureLanguageKey("bucket_use_denied", "¡No puedes usar cubos de agua o lava mientras estas en la carcel!");
+            updated |= ensureLanguageKey("item_use_denied", "¡No puedes usar objetos mientras estas en la carcel!");
+            updated |= ensureLanguageKey("block_break_denied", "¡No puedes romper bloques mientras estas en la carcel!");
+            updated |= ensureLanguageKey("jail_info_message", "Te quedan {time} segundos de carcel. Motivo: {reason}.");
+            updated |= ensureLanguageKey("not_in_jail_message", "¡No estas en la carcel!");
+            updated |= ensureLanguageKey("jail_time_added_player", "Tu tiempo de carcel se ha extendido {added} segundos. Restante: {time} segundos. Motivo: {reason}");
+            updated |= ensureLanguageKey("jail_time_added_broadcast", "El tiempo de carcel de {player} se ha extendido {added} segundos. Restante: {time} segundos. Motivo: {reason}");
+
+            updated |= ensureLanguageKey("cmd_list_empty", "Actualmente no hay ningun jugador encarcelado.");
+            updated |= ensureLanguageKey("cmd_list_header", "--- Jugadores Encarcelados ---");
+            updated |= ensureLanguageKey("word_remaining", "Restante");
+            updated |= ensureLanguageKey("word_reason", "Motivo");
+            updated |= ensureLanguageKey("cmd_jail_added", "Añadidos {added} segundos a {player}. Restante: {total} segundos.");
+            updated |= ensureLanguageKey("cmd_jail_success", "El jugador {player} ha sido encarcelado por {time} segundos.");
+            updated |= ensureLanguageKey("cmd_jail_added_offline", "Añadidos {added} segundos al jugador desconectado {player}. Restante: {total} segundos.");
+            updated |= ensureLanguageKey("cmd_jail_success_offline", "Jugador desconectado {player} encarcelado por {time} segundos. Ira a la carcel al conectarse.");
+            updated |= ensureLanguageKey("cmd_reload_success", "¡Configuracion, textos de idioma y Discord recargados con exito!");
+            updated |= ensureLanguageKey("cmd_set_jail", "Posicion de la carcel establecida en ({x}, {y}, {z})");
+            updated |= ensureLanguageKey("cmd_set_release", "Posicion de liberacion establecida en ({x}, {y}, {z})");
+            updated |= ensureLanguageKey("cmd_unjail_not_jailed", "El jugador {player} no esta en la carcel.");
+            updated |= ensureLanguageKey("cmd_unjail_success", "El jugador {player} ha sido liberado.");
+            updated |= ensureLanguageKey("cmd_unjail_not_jailed_offline", "El jugador desconectado {player} no esta en la carcel.");
+            updated |= ensureLanguageKey("cmd_unjail_success_offline", "El jugador desconectado {player} ha sido liberado.");
+        }
         return updated;
     }
 
@@ -1044,12 +1118,11 @@ public class JailMod implements ModInitializer {
         return false;
     }
 
-    private void saveLanguage() {
-        try (FileWriter writer = new FileWriter(LANGUAGE_FILE)) {
+    private void saveLanguage(File langFile) {
+        try (FileWriter writer = new FileWriter(langFile)) {
             for (Map.Entry<String, String> entry : languageStrings.entrySet()) {
                 writer.write(entry.getKey() + "=" + entry.getValue() + "\n");
             }
-            System.out.println("Language file saved: " + LANGUAGE_FILE.getAbsolutePath());
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -1129,6 +1202,7 @@ public class JailMod implements ModInitializer {
         if (effectiveSection.isEmpty()) {
             switch (effectiveKey) {
                 case "_config_guide" -> loadedConfig._config_guide = isMultiline ? rawValue : parseTomlString(rawValue);
+                case "language" -> loadedConfig.language = parseTomlString(rawValue);
                 case "admin_roles" -> loadedConfig.admin_roles = parseTomlString(rawValue);
                 case "use_previous_position" -> loadedConfig.use_previous_position = parseTomlBoolean(rawValue, loadedConfig.use_previous_position);
                 case "return_to_last_location" -> loadedConfig.return_to_last_location = parseTomlBoolean(rawValue, loadedConfig.return_to_last_location);
@@ -1211,6 +1285,7 @@ public class JailMod implements ModInitializer {
 
         try (FileWriter writer = new FileWriter(TOML_CONFIG_FILE)) {
             writer.write("_config_guide = \"" + escapeTomlString(config._config_guide) + "\"\n");
+            writer.write("language = \"" + escapeTomlString(config.language) + "\"\n");
             writer.write("admin_roles = \"" + escapeTomlString(config.admin_roles) + "\"\n");
             writer.write("use_previous_position = " + config.use_previous_position + "\n");
             writer.write("return_to_last_location = " + config.return_to_last_location + "\n\n");
@@ -1226,8 +1301,6 @@ public class JailMod implements ModInitializer {
             writer.write("x = " + config.jail_position.x + "\n");
             writer.write("y = " + config.jail_position.y + "\n");
             writer.write("z = " + config.jail_position.z + "\n");
-
-            System.out.println("Configuration saved: " + TOML_CONFIG_FILE.getAbsolutePath());
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -1241,7 +1314,6 @@ public class JailMod implements ModInitializer {
 
         try (FileWriter writer = new FileWriter(CONFIG_FILE)) {
             GSON.toJson(config, writer);
-            System.out.println("Configuration saved: " + CONFIG_FILE.getAbsolutePath());
         } catch (IOException e) {
             e.printStackTrace();
         }
